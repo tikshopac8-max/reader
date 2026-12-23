@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คลังเอกสาร — อ่านเอกสาร</title>
+<style>
+  :root { color-scheme: light dark; font-family: "Leelawadee UI", Sarabun, Tahoma, sans-serif; font-size: 125%; line-height: 1.6; }
+  body { margin: 0 auto; max-width: 48rem; padding: 1rem; }
+  button, input { font: inherit; padding: .35em .8em; }
+  :focus-visible, [tabindex="-1"]:focus { outline: 3px solid #1a73e8; outline-offset: 2px; }
+  [hidden] { display: none !important; } /* .row's display:flex must not show hidden parts */
+  nav, .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  #recent { list-style: none; padding: 0; }
+  #recent button { width: 100%; text-align: start; margin: .2rem 0; }
+  #page p { margin: .25em 0; }
+  #page table { border-collapse: collapse; margin: .5em 0; }
+  #page th, #page td { border: 1px solid; padding: .3em .6em; text-align: start; vertical-align: top; }
+  #live { min-height: 1.6em; margin: 0; font-size: .9rem; }
+</style>
+<script src="vendor/mammoth.browser.min.js" defer></script>
+<script src="vendor/jszip.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<p id="live" role="status" aria-live="polite" aria-atomic="true"></p>
+
+<main id="hub">
+  <h1 tabindex="-1">คลังเอกสาร</h1>
+
+  <h2>เปิดเอกสาร</h2>
+  <p id="drive-on" class="row" hidden>
+    <button id="drive-pick" type="button">เลือกไฟล์จาก Google Drive</button>
+  </p>
+  <p id="drive-off" hidden>ยังไม่ได้ตั้งค่า Google Drive จึงเปิดได้เฉพาะไฟล์ในเครื่อง (วิธีตั้งค่าอยู่ในคู่มือ README)</p>
+  <p class="row">
+    <label for="file">เลือกไฟล์จากเครื่อง (PDF, Word, PowerPoint)</label>
+    <input id="file" type="file" accept=".pdf,.docx,.pptx">
+  </p>
+
+  <h2>เอกสารล่าสุด</h2>
+  <ul id="recent"></ul>
+  <p id="recent-empty">ยังไม่มีเอกสาร</p>
+
+  <h2>ตั้งค่า</h2>
+  <form id="key-form" class="row">
+    <label for="key">คีย์ Gemini สำหรับให้ AI อ่านหน้าที่เป็นภาพสแกน</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-state">
+    <button type="submit">บันทึกคีย์</button>
+    <span id="key-state"></span>
+  </form>
+</main>
+
+<main id="reader" hidden>
+  <h1 id="doc-title" tabindex="-1"></h1>
+  <nav aria-label="เครื่องมืออ่าน">
+    <button type="button" data-act="prev" aria-keyshortcuts="Alt+Shift+P"></button>
+    <button type="button" data-act="next" aria-keyshortcuts="Alt+Shift+N"></button>
+    <button type="button" data-act="goto" aria-keyshortcuts="Alt+Shift+G"></button>
+    <button type="button" data-act="where" aria-keyshortcuts="Alt+Shift+L">บอกตำแหน่ง</button>
+    <button type="button" data-act="mark" aria-keyshortcuts="Alt+Shift+B">คั่นจุดที่อ่าน</button>
+    <button type="button" data-act="hub">กลับคลังเอกสาร</button>
+  </nav>
+  <form id="goto-form" class="row" hidden>
+    <label for="goto-n" id="goto-label"></label>
+    <input id="goto-n" type="text" inputmode="numeric" autocomplete="off">
+    <button type="submit">ไป</button>
+    <button type="button" data-act="cancelGoto">ยกเลิก</button>
+  </form>
+  <h2 id="page-h" tabindex="-1"></h2>
+  <div id="page"></div>
+  <p id="page-end" class="row">
+    <button type="button" data-act="next" id="end-next"></button>
+    <button type="button" data-act="ocr" id="ocr">แปลงหน้านี้ใหม่ด้วย AI (ถ้าฟังแล้วเพี้ยน)</button>
+  </p>
+</main>
+</body>
+</html>
