@@ -1,4 +1,4 @@
-// Turns PDF / DOCX / PPTX bytes into one sanitized HTML string per page.
+// Turns PDF / DOCX / PPTX / photo bytes into one sanitized HTML string per page.
 // Needs the globals `mammoth` and `JSZip` (vendor/*.js loaded by the page).
 import { sanitize, blocksToHtml } from './html.js';
 import { fixThai, needsOcr } from './thai.js';
@@ -21,13 +21,15 @@ export const isRough = html => html.startsWith(`<p>${ROUGH_NOTE}</p>`);
 export function kindOf(name, mimeType = '') {
   if (GOOGLE_AS_PDF.includes(mimeType)) return 'pdf'; // Google Docs/Slides are exported as PDF
   const m = name.toLowerCase().match(/\.(pdf|docx|pptx)$/);
+  if (!m && (mimeType.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(name))) return 'image';
   return m ? m[1] : KIND_OF_MIME[mimeType] || null; // Drive files may have lost their extension
 }
 
 export async function openDocument(bytes, kind, { apiKey }) {
-  if (!['pdf', 'docx', 'pptx'].includes(kind)) throw new Error('ไม่รองรับไฟล์ชนิดนี้ (รองรับ PDF, Word .docx และ PowerPoint .pptx)');
+  if (!['pdf', 'docx', 'pptx', 'image'].includes(kind)) throw new Error('ไม่รองรับไฟล์ชนิดนี้ (รองรับ PDF, Word .docx, PowerPoint .pptx และรูปภาพ)');
   try {
     if (kind === 'pdf') return await pdfDocument(bytes, apiKey);
+    if (kind === 'image') return await photoDocument(bytes, apiKey);
     const { pages, unit } = kind === 'docx' ? await docxPages(bytes) : await pptxPages(bytes);
     if (!pages.length) pages.push(EMPTY);
     return { count: pages.length, unit, canOcr: false, getPage: async i => pages[i] };
@@ -41,6 +43,7 @@ function readError(e, kind) {
   if (e?.name === 'PasswordException') return new Error('ไฟล์ PDF นี้ตั้งรหัสผ่านไว้ กรุณาเปิดด้วยโปรแกรมอื่นแล้วบันทึกเป็นไฟล์ที่ไม่มีรหัสผ่านก่อน');
   if (kind === 'pdf') return e?.name === 'InvalidPDFException' ? new Error('ไฟล์นี้เสีย หรือไม่ใช่ไฟล์ PDF จริง')
     : new Error('เปิดไฟล์ PDF ไม่ได้: ' + (e?.message || e)); // not the file's fault: say what went wrong
+  if (kind === 'image') return new Error('เปิดรูปนี้ไม่ได้ ไฟล์อาจเสีย หรือเบราว์เซอร์นี้ไม่รู้จักรูปชนิดนี้ กรุณาถ่ายใหม่ หรือบันทึกเป็น JPG ก่อน');
   // a password-protected Office file is not a ZIP at all, so it fails the same way as a broken one
   return new Error(`ไฟล์นี้เสีย หรือไม่ใช่ไฟล์ ${kind === 'docx' ? 'Word' : 'PowerPoint'} จริง (ไฟล์ที่ตั้งรหัสผ่านไว้ก็เปิดไม่ได้ ต้องบันทึกเป็นไฟล์ที่ไม่มีรหัสผ่านก่อน)`);
 }
@@ -509,16 +512,39 @@ function findTables(segs) {
   return tables;
 }
 
+// ---------- pictures for AI ----------
+
+const MAX_SIDE = 2000; // pixels of the longer side: small print stays readable, the upload stays small
+const toJpeg = canvas => canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+
+// A photo is a document of one page that only AI can read. An <img> also turns it upright: phones store photos
+// lying on their side with a note saying which way is up.
+async function photoDocument(bytes, apiKey) {
+  const img = new Image();
+  img.src = URL.createObjectURL(new Blob([bytes]));
+  try { await img.decode(); } finally { URL.revokeObjectURL(img.src); }
+  const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#ffffff'; // a see-through picture would turn black in a JPEG
+  c.fillRect(0, 0, canvas.width, canvas.height);
+  c.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const jpeg = toJpeg(canvas);
+  return { count: 1, unit: 'หน้า', canOcr: true, getPage: () => ocrPage(jpeg, apiKey()) };
+}
+
 async function pageJpeg(page) {
   const base = page.getViewport({ scale: 1 });
-  const viewport = page.getViewport({ scale: Math.min(3, 2000 / Math.max(base.width, base.height)) });
+  const viewport = page.getViewport({ scale: Math.min(3, MAX_SIDE / Math.max(base.width, base.height)) });
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(viewport.width);
   canvas.height = Math.ceil(viewport.height);
   // 'print': no requestAnimationFrame, which the browser pauses while the window is hidden or minimized;
   // it also draws filled-in form fields and stamps meant to be printed
   await page.render({ canvas, viewport, background: '#ffffff', intent: 'print' }).promise;
-  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+  return toJpeg(canvas);
 }
 
 const GEMINI_URL = model => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
@@ -526,15 +552,18 @@ const GEMINI_URL = model => `https://generativelanguage.googleapis.com/v1beta/mo
 // used up, the rest of this session uses Flash-Lite. A paid key never hits a daily quota and stays on Flash.
 const LITE = 'gemini-flash-lite-latest';
 let model = 'gemini-flash-latest';
+export let lastModel = ''; // the exact version behind the name above that read the last page (shown by accuracy.html)
 const MAX_QUOTA_WAITS = 10; // a per-minute quota frees up within a minute: waiting beats failing
 const OCR_PROMPT = `ถอดข้อความทั้งหมดในภาพหน้าเอกสารนี้ให้ตรงตามต้นฉบับทุกตัวอักษร
 - อ่านจากบนลงล่าง ซ้ายไปขวา ห้ามข้าม ห้ามย่อ ห้ามสรุป ห้ามแปล ห้ามแก้คำผิด ห้ามเติมคำ
 - 1 บรรทัดในภาพ = 1 รายการ type "paragraph" ส่วนบรรทัดที่เป็นหัวข้อใช้ type "heading"
 - ตาราง = 1 รายการ type "table" ใส่ rows ทีละแถว แถวแรกคือหัวตาราง เซลล์ว่างใส่ ""
 - รวมเลขหน้า หัวกระดาษ ท้ายกระดาษ และตัวอักษรในตราประทับ ตามตำแหน่งจริง
+- อ่านลายมือเขียนด้วย ถอดตามที่เขียนจริง คำที่อ่านไม่ออกใส่ [อ่านไม่ออก] ตรงตำแหน่งนั้น ห้ามเดา
+- ถ้าภาพเบลอ มืด หรือข้อความหลุดขอบภาพจนอ่านได้ไม่ครบ ให้รายการแรกเป็น paragraph "[คำเตือน: บอกสั้น ๆ ว่าอะไรอ่านไม่ได้ และควรถ่ายใหม่อย่างไร]"
 - รูปที่ไม่มีตัวอักษร ใส่ paragraph "[รูปภาพ: คำอธิบายสั้น ๆ]" เช่น "[รูปภาพ: ลายเซ็น]"
 - หน้าว่างตอบ []
-Transcribe every character exactly as printed. Never summarize, translate, correct, reorder or skip anything.`;
+Transcribe every character exactly as printed or handwritten. Never summarize, translate, correct, reorder or skip anything.`;
 const OCR_SCHEMA = { type: 'ARRAY', items: { type: 'OBJECT', required: ['type'], properties: {
   type: { type: 'STRING', enum: ['heading', 'paragraph', 'table'] },
   text: { type: 'STRING' },
@@ -559,6 +588,7 @@ async function ocrPage(jpeg, key) {
     }
     if (res.ok) {
       const data = await res.json();
+      lastModel = data.modelVersion || model;
       const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('');
       if (!text) throw new Error(`AI ไม่ส่งข้อความกลับมา (${data.candidates?.[0]?.finishReason || data.promptFeedback?.blockReason || 'ไม่ทราบสาเหตุ'}) ลองใหม่อีกครั้ง`);
       let blocks;

@@ -56,6 +56,7 @@ async function showHub() {
   document.title = 'คลังเอกสาร — อ่านเอกสาร';
   $('drive-on').hidden = !drive.isConfigured();
   $('drive-off').hidden = drive.isConfigured();
+  $('shoot-row').hidden = !matchMedia('(pointer: coarse)').matches; // a computer has no camera to open: it only picks files
   await renderRecent();
   hub.querySelector('h1').focus();
 }
@@ -83,22 +84,28 @@ function recentLabel(d) {
   return `${d.name} — อ่านถึง${d.unit} ${d.page + 1} จาก ${d.count}` + (n < d.count ? ` (แปลงแล้ว ${n} จาก ${d.count})` : '');
 }
 
-$('file').addEventListener('change', async e => {
-  const f = e.target.files[0];
-  e.target.value = '';
+$('shoot').addEventListener('click', () => $('camera').click());
+$('file').addEventListener('change', e => openLocal(e.target));
+// phones call every photo "image.jpg": the time tells them apart in the list
+$('camera').addEventListener('change', e => openLocal(e.target, 'รูปถ่าย ' + new Date().toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })));
+
+async function openLocal(input, name) {
+  const f = input.files[0];
+  input.value = '';
   if (!f) return;
-  const kind = kindOf(f.name);
-  if (!kind) return announce('เปิดไม่ได้: รองรับเฉพาะไฟล์ PDF, Word (.docx) และ PowerPoint (.pptx)');
-  announce(`กำลังเปิด ${f.name}`);
+  name ||= f.name;
+  const kind = kindOf(f.name, f.type);
+  if (!kind) return announce('เปิดไม่ได้: รองรับเฉพาะไฟล์ PDF, Word (.docx), PowerPoint (.pptx) และรูปภาพ');
+  announce(`กำลังเปิด ${name}`);
   try {
     const bytes = await f.arrayBuffer();
     // identified by content: two different memos with the same name are two documents, a copy is the same one
     const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
-    await openFile({ id: 'local:' + hash, name: f.name, source: 'local', version: hash, kind, bytes });
+    await openFile({ id: 'local:' + hash, name, source: 'local', version: hash, kind, bytes });
   } catch (err) {
-    announce(`เปิดไฟล์ ${f.name} ไม่ได้: ${err.message}`);
+    announce(`เปิดไฟล์ ${name} ไม่ได้: ${err.message}`);
   }
-});
+}
 
 function showKeyState() {
   $('key-state').textContent = apiKey() ? 'บันทึกคีย์ไว้แล้ว พิมพ์ใหม่เพื่อเปลี่ยน' : 'ยังไม่มีคีย์';
@@ -189,7 +196,8 @@ function render({ resume = false, focus = true } = {}) {
   document.title = `${u} ${i + 1} — ${d.name}`;
   if (d.pages[i]) pageEl.innerHTML = d.pages[i]; // sanitized when it was converted
   else pageEl.replaceChildren(...missing(d, i));
-  $('ocr').hidden = !(d.pages[i] && d.kind === 'pdf');
+  // a photo is not kept after it was read, so it can only be read again until the app is closed
+  $('ocr').hidden = !(d.pages[i] && (d.kind === 'pdf' || (d.kind === 'image' && conv?.doc === d)));
   const last = i >= d.count - 1;
   $('end-next').dataset.act = last ? 'hub' : 'next';
   $('end-next').textContent = last ? 'จบเอกสารแล้ว กลับคลังเอกสาร' : `ไป${u}ถัดไป (${u} ${i + 2})`;
@@ -220,6 +228,10 @@ function missing(d, i) {
   if (d.source === 'drive') {
     p.textContent = `ยังไม่ได้แปลง${d.unit}นี้ในเครื่องนี้ ต้องเชื่อมต่อ Google Drive เพื่อดาวน์โหลดไฟล์มาแปลงต่อ`;
     return drive.isConfigured() ? [p, button('เชื่อมต่อ Google Drive แล้วแปลงต่อ', () => resumeDrive(d))] : [p];
+  }
+  if (d.kind === 'image') { // shortcut: an unread photo is lost when the app closes, store it if that happens to people
+    p.textContent = 'ยังไม่ได้อ่านรูปนี้ และแอปไม่ได้เก็บรูปไว้ กรุณากลับคลังเอกสาร แล้วถ่ายหรือเลือกรูปใหม่';
+    return [p, button('กลับคลังเอกสาร', () => go(''))];
   }
   p.textContent = `ยังไม่ได้แปลง${d.unit}นี้ กรุณาเลือกไฟล์ "${d.name}" จากเครื่องอีกครั้งเพื่อแปลงต่อ`;
   return [p, button('เลือกไฟล์อีกครั้ง', () => $('file').click())];
