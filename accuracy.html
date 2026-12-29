@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>วัดความแม่นยำของ AI — อ่านเอกสาร</title>
+<style>
+  :root { color-scheme: light dark; font-family: "Leelawadee UI", Sarabun, Tahoma, sans-serif; font-size: 125%; line-height: 1.6; }
+  body { margin: 0 auto; max-width: 48rem; padding: 1rem; }
+  button, input, select, textarea { font: inherit; padding: .35em .8em; max-width: 100%; box-sizing: border-box; }
+  textarea { width: 100%; }
+  label { display: block; }
+  :focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }
+  #status { min-height: 1.6em; font-weight: bold; }
+  #log { border-collapse: collapse; }
+  .wide { overflow-x: auto; }
+  #log th, #log td { border: 1px solid; padding: .3em .6em; text-align: start; }
+  #ai { white-space: pre-wrap; border: 1px solid; padding: .5em; }
+</style>
+</head>
+<body>
+<main>
+<p><a href="index.html">กลับคลังเอกสาร</a></p>
+<h1>วัดว่า AI อ่านถูกกี่เปอร์เซ็นต์</h1>
+<p>ถ่ายรูปข้อความ พิมพ์ข้อความที่ถูกต้องเอง แล้วแอปจะเทียบกับที่ AI อ่านได้ทีละตัวอักษร (ไม่นับช่องว่างและการขึ้นบรรทัด)</p>
+
+<form id="form">
+  <p><label for="kind">ชนิดข้อความ</label>
+    <select id="kind"><option>ลายมือ</option><option>ตัวพิมพ์</option></select></p>
+  <p><label for="photo">รูปข้อความ (ถ่ายใหม่ หรือเลือกรูปที่มี)</label>
+    <input id="photo" type="file" accept="image/*" required></p>
+  <p><label for="truth">ข้อความที่ถูกต้อง พิมพ์ให้ตรงกับในรูปทุกตัวอักษร</label>
+    <textarea id="truth" rows="6" required></textarea></p>
+  <p><button id="go" type="submit">ให้ AI อ่าน แล้ววัดผล</button></p>
+</form>
+<p id="status" role="status"></p>
+
+<h2>ข้อความที่ AI อ่านได้</h2>
+<div id="ai">ยังไม่ได้วัด</div>
+
+<h2>ผลที่วัดไว้</h2>
+<ul id="sum"></ul>
+<div class="wide"><table id="log">
+  <thead><tr><th>ครั้งที่</th><th>ชนิด</th><th>ตัวอักษรทั้งหมด</th><th>ผิด</th><th>ถูกต้อง</th><th>รุ่น AI</th></tr></thead>
+  <tbody></tbody>
+</table></div>
+<p><button id="undo" type="button">ลบผลล่าสุด</button></p>
+</main>
+
+<script type="module">
+import { openDocument, lastModel } from './js/convert.js';
+import { compare } from './js/accuracy.js';
+
+const $ = id => document.getElementById(id);
+const LOG = 'accuracyLog';
+const load = () => JSON.parse(localStorage.getItem(LOG) || '[]');
+const pct = n => n.toFixed(1) + '%';
+let read = {}; // the photo already read: correcting a typing mistake measures again without asking AI again
+
+function show() {
+  const log = load();
+  $('log').tBodies[0].replaceChildren(...log.map((r, i) => {
+    const tr = document.createElement('tr');
+    for (const v of [i + 1, r.kind, r.length, r.errors, pct(Math.max(0, 1 - r.errors / r.length) * 100), r.model]) tr.insertCell().textContent = v;
+    return tr;
+  }));
+  // all characters together, so a long page counts more than a short one
+  $('sum').replaceChildren(...[...new Set(log.map(r => r.kind))].map(kind => {
+    const rows = log.filter(r => r.kind === kind), total = k => rows.reduce((s, r) => s + r[k], 0);
+    const li = document.createElement('li');
+    li.textContent = `${kind}: ถูกต้อง ${pct(Math.max(0, 1 - total('errors') / total('length')) * 100)} จาก ${rows.length} รูป (${total('length')} ตัวอักษร)`;
+    return li;
+  }));
+  $('log').hidden = $('undo').hidden = !log.length;
+}
+
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const file = $('photo').files[0], truth = $('truth').value;
+  $('go').disabled = true;
+  $('status').textContent = 'กำลังให้ AI อ่าน กรุณารอสักครู่';
+  try {
+    const again = read.file === file;
+    if (!again) {
+      const doc = await openDocument(await file.arrayBuffer(), 'image', { apiKey: () => localStorage.getItem('geminiKey') || '' });
+      const t = document.createElement('template');
+      t.innerHTML = await doc.getPage(0); // built by js/html.js from plain text
+      read = { file, model: lastModel, text: [...t.content.querySelectorAll('h3, p, tr')].map(el => el.textContent).join('\n') };
+    }
+    $('ai').textContent = read.text;
+    const r = compare(truth, read.text);
+    if (!r.length) throw new Error('กรุณาพิมพ์ข้อความที่ถูกต้องก่อน');
+    const log = load();
+    if (again && read.logged) log.pop();
+    log.push({ kind: $('kind').value, length: r.length, errors: r.errors, model: read.model });
+    localStorage.setItem(LOG, JSON.stringify(log));
+    read.logged = true;
+    show();
+    $('status').textContent = `AI อ่านถูก ${pct(r.percent)} (ผิด ${r.errors} จาก ${r.length} ตัวอักษร)`;
+  } catch (err) {
+    $('status').textContent = 'วัดไม่ได้: ' + err.message;
+  } finally { $('go').disabled = false; }
+});
+
+$('undo').addEventListener('click', () => {
+  localStorage.setItem(LOG, JSON.stringify(load().slice(0, -1)));
+  read.logged = false;
+  show();
+  $('status').textContent = 'ลบผลล่าสุดแล้ว';
+});
+show();
+</script>
+</body>
+</html>

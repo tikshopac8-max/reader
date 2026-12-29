@@ -16,6 +16,7 @@
   #page p { margin: .25em 0; }
   #page table { border-collapse: collapse; margin: .5em 0; }
   #page th, #page td { border: 1px solid; padding: .3em .6em; text-align: start; vertical-align: top; }
+  #file, #key { max-width: 100%; box-sizing: border-box; } /* phones: no sideways scrolling */
   #live { min-height: 1.6em; margin: 0; font-size: .9rem; }
 </style>
 <script src="vendor/mammoth.browser.min.js" defer></script>
@@ -33,9 +34,13 @@
     <button id="drive-pick" type="button">เลือกไฟล์จาก Google Drive</button>
   </p>
   <p id="drive-off" hidden>ยังไม่ได้ตั้งค่า Google Drive จึงเปิดได้เฉพาะไฟล์ในเครื่อง (วิธีตั้งค่าอยู่ในคู่มือ README)</p>
+  <p id="shoot-row" class="row" hidden>
+    <button id="shoot" type="button">ถ่ายรูปให้ AI อ่าน (ตัวพิมพ์หรือลายมือ)</button>
+    <input id="camera" type="file" accept="image/*" capture="environment" hidden>
+  </p>
   <p class="row">
-    <label for="file">เลือกไฟล์จากเครื่อง (PDF, Word, PowerPoint)</label>
-    <input id="file" type="file" accept=".pdf,.docx,.pptx">
+    <label for="file">เลือกไฟล์จากเครื่อง (PDF, Word, PowerPoint หรือรูปภาพ)</label>
+    <input id="file" type="file" accept=".pdf,.docx,.pptx,image/*">
   </p>
 
   <h2>เอกสารล่าสุด</h2>
@@ -44,11 +49,13 @@
 
   <h2>ตั้งค่า</h2>
   <form id="key-form" class="row">
-    <label for="key">คีย์ Gemini สำหรับให้ AI อ่านหน้าที่เป็นภาพสแกน</label>
-    <input id="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-state">
+    <label for="key">คีย์ Gemini สำหรับให้ AI อ่านรูปถ่าย ลายมือ และหน้าที่เป็นภาพสแกน</label>
+    <input id="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-state key-note">
     <button type="submit">บันทึกคีย์</button>
     <span id="key-state"></span>
   </form>
+  <p id="key-note">ถ้าใช้คีย์แบบฟรี อย่าถ่ายเอกสารลับหรือข้อมูลส่วนตัว เพราะ Google อาจนำรูปไปใช้ปรับปรุงบริการ และอาจมีคนตรวจอ่าน</p>
+  <p><a href="accuracy.html">วัดว่า AI อ่านถูกกี่เปอร์เซ็นต์ (สำหรับผู้ทดสอบ)</a></p>
 </main>
 
 <main id="reader" hidden>
